@@ -28,6 +28,7 @@ import matplotlib.pyplot as plt
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from fink_filters.ztf.filter_anomaly_notification.notification_settings import ANOMALY_BASE_URL
 
 
 def status_check(res, source="not defined", timeout=60):
@@ -432,7 +433,7 @@ def load_to_anomaly_base(data, model, timeout=60):
     session = requests.Session()
     res = send_post_request_with_retry(
         session=session,
-        url="https://anomaly.fink-broker.org:443/user/signin",
+        url=f"{ANOMALY_BASE_URL}/user/signin",
         data={"username": username, "password": os.environ["ANOMALY_TG_TOKEN"]},
         timeout=timeout,
         source=f"load_to_anomaly_base_login_{username}",
@@ -442,7 +443,7 @@ def load_to_anomaly_base(data, model, timeout=60):
         tg_id_data = send_post_request_with_retry(
             method="GET",
             session=session,
-            url=f"https://anomaly.fink-broker.org:443/user/get_tgid/{username}",
+            url=f"{ANOMALY_BASE_URL}/user/get_tgid/{username}",
             timeout=timeout,
             source="tg_id_loading",
         )
@@ -461,7 +462,7 @@ def load_to_anomaly_base(data, model, timeout=60):
             headers = {"Authorization": f"Bearer {access_token}"}
             response = send_post_request_with_retry(
                 session=session,
-                url="https://anomaly.fink-broker.org:443/images/upload",
+                url=f"{ANOMALY_BASE_URL}/images/upload",
                 files=files,
                 params=params,
                 data=data_payload,

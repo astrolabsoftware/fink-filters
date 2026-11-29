@@ -19,6 +19,7 @@ from astropy.coordinates import SkyCoord
 
 
 from fink_filters.ztf.filter_anomaly_notification import filter_utils
+from fink_filters.ztf.filter_anomaly_notification.notification_settings import notification_overrides
 
 from fink_filters.tester import spark_unit_tests
 
@@ -156,6 +157,11 @@ def anomaly_notification_(
     # Not empty in this case
     >>> assert not pdf_anomalies.empty
     """
+    if model and send_to_anomaly_base:
+        threshold, custom_filter = notification_overrides(model, threshold, custom_filter, timeout)
+    if threshold == 0:
+        return pd.DataFrame()
+
     # Filtering by coordinates
     if cut_coords:
         df_proc = df_proc.filter("dec <= 20 AND (ra >= 160 AND ra <= 240)")
