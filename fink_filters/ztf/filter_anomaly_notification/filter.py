@@ -12,6 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import pyspark.sql.functions as F
+from pyspark.sql.window import Window
 import pandas as pd
 import numpy as np
 from astropy import units as u
@@ -156,6 +158,17 @@ def anomaly_notification_(
     # Not empty in this case
     >>> assert not pdf_anomalies.empty
     """
+    # Counting global ranks
+    w_obj = Window.partitionBy("objectId").orderBy(
+        F.col(f"anomaly_score{model}").asc_nulls_last()
+    )
+    df_proc = (
+        df_proc.withColumn("_rn", F.row_number().over(w_obj))
+        .filter(F.col("_rn") == 1)
+        .drop("_rn")
+    )
+    w_global = Window.orderBy(F.col(f"anomaly_score{model}").asc_nulls_last())
+    df_proc = df_proc.withColumn("rank", F.rank().over(w_global))
     # Filtering by coordinates
     if cut_coords:
         df_proc = df_proc.filter("dec <= 20 AND (ra >= 160 AND ra <= 240)")
@@ -174,8 +187,7 @@ def anomaly_notification_(
     # Extract anomalous objects
 
     pdf_anomalies_ext = (
-        df_proc
-        .sort([f"anomaly_score{model}"], ascending=True)
+        df_proc.sort([f"anomaly_score{model}"], ascending=True)
         .limit(trick_par * threshold)
         .toPandas()
     )
@@ -219,16 +231,18 @@ Detected as top-{threshold} in the last {history_period} days: {history_objects[
         cutout_perml = f"<{cutout_perml}|{' '}>"
         curve_perml = f"<{curve_perml}|{' '}>"
         if model == "":
-            tg_data.append((
-                f"""{t1a}
+            tg_data.append(
+                (
+                    f"""{t1a}
 {t_oid_1a}
 {t2_}
 {t3_}
 {t4_}
 {t5_}""",
-                cutout,
-                curve,
-            ))
+                    cutout,
+                    curve,
+                )
+            )
             slack_data.append(f"""==========================
 {t1b}
 {t_oid_1b}
@@ -237,18 +251,20 @@ Detected as top-{threshold} in the last {history_period} days: {history_objects[
 {t4_}
 {t5_}
 {cutout_perml}{curve_perml}""")
-        base_data.append((
-            row.objectId,
-            f"""{t1a}
+        base_data.append(
+            (
+                row.objectId,
+                f"""{t1a}
 {t_oid_1a}
 {t2_}
 {t3_}
 {t4_}
 {t5_}""".replace("\n", "  \n"),
-            cutout,
-            curve,
-            row.candid,
-        ))
+                cutout,
+                curve,
+                row.candid,
+            )
+        )
 
     init_msg = f"Median anomaly score overnight: {med}."
     if cut_coords and model == "":
