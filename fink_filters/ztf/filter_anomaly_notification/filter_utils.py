@@ -15,6 +15,7 @@
 import os
 import logging
 import math
+import re
 from hashlib import sha256
 import io
 import time
@@ -531,8 +532,8 @@ def load_to_anomaly_base(data, model, timeout=60):
     Parameters
     ----------
     data: list
-        A list of tuples of 4 elements each: (ZTF identifier: str,
-        notification text: str, cutout: BytesIO, light curve: BytesIO)
+        Tuples containing the ZTF identifier, notification text, cutout,
+        light curve and candidate ID.
     model: str
         Name of the model used.
         Name must start with a ‘_’ and be ‘_{user_name}’,
@@ -545,6 +546,7 @@ def load_to_anomaly_base(data, model, timeout=60):
     NONE
     """
     username = model[1:]
+    caption_account = "".join("\\" + char if char in "\\_*`[" else char for char in username)
     session = requests.Session()
     res = send_post_request_with_retry(
         session=session,
@@ -555,19 +557,19 @@ def load_to_anomaly_base(data, model, timeout=60):
     )
     if status_check(res, f"load_to_anomaly_base_login_{username}"):
         access_token = json.loads(res.text)["access_token"]
-        tg_id_data = send_post_request_with_retry(
+        tg_id_response = send_post_request_with_retry(
             method="GET",
             session=session,
             url=f"{ANOMALY_BASE_URL}/user/get_tgid/{username}",
             timeout=timeout,
             source="tg_id_loading",
         )
-        if status_check(tg_id_data, "tg_id loading"):
+        tg_id = None
+        if status_check(tg_id_response, "tg_id loading"):
             try:
-                tg_id_data = tg_id_data.content.decode("utf-8")
-                tg_id_data = int(tg_id_data.replace('"', ""))
+                tg_id = int(tg_id_response.content.decode("utf-8").strip('"'))
             except ValueError:
-                tg_id_data = "ND"
+                pass
         for ztf_id, text_data, cutout, curve, candid_id in data:
             cutout.seek(0)
             curve.seek(0)
@@ -585,60 +587,58 @@ def load_to_anomaly_base(data, model, timeout=60):
                 timeout=timeout,
                 source="upload_to_anomaly_base",
             )
-            status_check(response, "upload to anomaly base")
+            if not status_check(response, "upload to anomaly base") or not tg_id:
+                continue
             cutout.seek(0)
             curve.seek(0)
-            if tg_id_data == "ND":
-                continue
-            callback_anomaly = f"A_{candid_id}_{ztf_id}"
-            callback_not_anomaly = f"NA_{candid_id}_{ztf_id}"
-
-            inline_keyboard = {
-                "inline_keyboard": [
-                    [
-                        {"text": "Anomaly", "callback_data": callback_anomaly},
-                        {"text": "Not anomaly", "callback_data": callback_not_anomaly},
-                    ]
-                ]
-            }
+            try:
+                uploaded = response.json()
+            except ValueError:
+                uploaded = None
+            card_id = uploaded.get("id") if isinstance(uploaded, dict) else None
+            key = uploaded.get("telegram_feedback_key") if isinstance(uploaded, dict) else None
+            has_feedback = (
+                isinstance(card_id, str) and re.fullmatch(r"[0-9a-f]{24}|[1-9][0-9]{0,18}", card_id)
+                and isinstance(key, str) and re.fullmatch(r"[0-9a-f]{24}", key)
+            )
             res = send_post_request_with_retry(
                 session=session,
                 url=f"https://api.telegram.org/bot{os.environ['ANOMALY_TG_TOKEN']}/sendMediaGroup",
                 params={
-                    "chat_id": tg_id_data,
-                    "media": f"""[
-                            {{
-                                "type" : "photo",
-                                "media": "attach://second",
-                                "caption" : "{text_data}",
-                                "parse_mode": "markdown"
-                            }},
-                            {{
-                                "type" : "photo",
-                                "media": "attach://first"
-                            }}
-                        ]""",
+                    "chat_id": tg_id,
+                    "media": json.dumps([
+                        {
+                            "type": "photo",
+                            "media": "attach://second",
+                            "caption": f"Account: {caption_account}\n\n{text_data}",
+                            "parse_mode": "markdown",
+                        },
+                        {"type": "photo", "media": "attach://first"},
+                    ]),
                 },
                 files={
                     "second": cutout,
                     "first": curve,
                 },
                 timeout=timeout,
-                source=f"individual_sending_to_{tg_id_data}",
+                source=f"individual_sending_to_{tg_id}",
             )
-            if status_check(res, f"individual sending to {tg_id_data}"):
+            if status_check(res, f"individual sending to {tg_id}") and has_feedback:
                 res = send_post_request_with_retry(
                     session=session,
                     url=f"https://api.telegram.org/bot{os.environ['ANOMALY_TG_TOKEN']}/sendMessage",
                     json={
-                        "chat_id": tg_id_data,
-                        "text": f"Feedback for {ztf_id}:",
-                        "reply_markup": inline_keyboard,
+                        "chat_id": tg_id,
+                        "text": f"Account: {username}\nFeedback for {ztf_id}:",
+                        "reply_markup": {"inline_keyboard": [[
+                            {"text": "Anomaly", "callback_data": f"v2:A:{card_id}:{key}"},
+                            {"text": "Not anomaly", "callback_data": f"v2:NA:{card_id}:{key}"},
+                        ]]},
                     },
                     timeout=timeout,
-                    source=f"button_individual_sending_to_{tg_id_data}",
+                    source=f"button_individual_sending_to_{tg_id}",
                 )
-                status_check(res, f"button individual sending to {tg_id_data}")
+                status_check(res, f"button individual sending to {tg_id}")
 
 
 def get_oid(ra, dec):
