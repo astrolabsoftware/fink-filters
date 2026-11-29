@@ -16,12 +16,97 @@ import pandas as pd
 import numpy as np
 from astropy import units as u
 from astropy.coordinates import SkyCoord
+from py4j.protocol import Py4JError
+from pyspark.errors import PySparkException
+from pyspark.sql.utils import AnalysisException, ParseException
 
 
 from fink_filters.ztf.filter_anomaly_notification import filter_utils
-from fink_filters.ztf.filter_anomaly_notification.notification_settings import notification_overrides
 
 from fink_filters.tester import spark_unit_tests
+
+
+# Accept row-local expressions, without subqueries, named parameters or user-defined functions.
+FILTER_NODES = frozenset("""
+    Literal UnresolvedAttribute UnresolvedFunction And Or Not EqualTo EqualNullSafe
+    LessThan LessThanOrEqual GreaterThan GreaterThanOrEqual IsNull IsNotNull IsNaN
+    IsTrue IsFalse IsNotTrue IsNotFalse In Like LikeAll LikeAny Between
+    Add Subtract Multiply Divide IntegralDivide Remainder UnaryMinus UnaryPositive
+    BitwiseAnd BitwiseOr BitwiseXor BitwiseNot Cast TryCast TryEval
+    CaseWhen If Coalesce CurrentDate CurrentTimestamp
+""".split())
+FILTER_FUNCTIONS = frozenset("""
+    abs acos asin atan atan2 ceil ceiling cos cosh exp floor ln log log10 log2
+    pow power radians degrees round bround sign signum sin sinh sqrt tan tanh
+    ascii contains endswith instr left length locate lower lcase
+    ltrim right rtrim startswith substr substring translate
+    trim upper ucase coalesce greatest least if ifnull nullif nvl nvl2 isnan
+    nanvl pmod try_add try_subtract try_multiply try_divide try_mod
+    current_date current_timestamp now year month day dayofmonth dayofweek
+    dayofyear hour minute second date_add date_sub datediff date_trunc trunc
+    to_date to_timestamp try_to_timestamp unix_date unix_timestamp
+""".split())
+
+
+def validate_spark_filter(frame, expression):
+    """Parse safely, then let Spark resolve the predicate against the alert schema."""
+    try:
+        spark = frame.sparkSession
+        parser = spark._jsparkSession.sessionState().sqlParser()
+        pending = [(parser.parseExpression(expression), 0)]
+        checked_functions = set()
+        visited = 0
+        while pending:
+            node, depth = pending.pop()
+            visited += 1
+            kind = node.getClass().getSimpleName()
+            if kind not in FILTER_NODES or depth > 40 or visited > 256:
+                return None, "unsupported"
+            if kind == "UnresolvedFunction":
+                parts = node.nameParts()
+                if parts.size() != 1:
+                    return None, "unsupported"
+                name = parts.apply(0).lower()
+                if name not in FILTER_FUNCTIONS:
+                    return None, "unsupported"
+                if name not in checked_functions:
+                    function = spark.catalog.getFunction(name)
+                    if not (function.className or "").startswith(
+                        "org.apache.spark.sql.catalyst.expressions."
+                    ):
+                        return None, "unsupported"
+                    checked_functions.add(name)
+            if kind == "UnresolvedAttribute" and node.nameParts().size() != 1:
+                return None, "unsupported"
+            children = node.children()
+            pending.extend((children.apply(i), depth + 1) for i in range(children.size()))
+
+        filtered = frame.filter(expression)
+        # Force analysis without touching observations or sending anything.
+        _ = filtered.schema
+        return filtered, "valid"
+    except ParseException:
+        return None, "syntax"
+    except AnalysisException:
+        return None, "analysis"
+    except (PySparkException, Py4JError):
+        return None, "unsupported"
+
+
+def select_candidates(frame, model, threshold, trick_par):
+    scores = f"anomaly_score{model}"
+    frame = frame.filter(f"not isnull({scores})")
+    if frame.rdd.isEmpty():
+        return pd.DataFrame(), None
+    med = round(frame.select(scores).approxQuantile(scores, [0.5], 0.05)[0], 2)
+    ranked = (
+        frame.sort([scores], ascending=True)
+        .limit(trick_par * threshold)
+        .toPandas()
+        .drop_duplicates(["objectId"])
+    )
+    upper_bound = np.max(ranked[scores].to_numpy()[:threshold])
+    return ranked[ranked[scores] <= upper_bound].head(threshold), med
 
 
 def anomaly_notification_(
@@ -157,9 +242,12 @@ def anomaly_notification_(
     # Not empty in this case
     >>> assert not pdf_anomalies.empty
     """
+    validation = None
     if model and send_to_anomaly_base:
-        threshold, custom_filter = notification_overrides(model, threshold, custom_filter, timeout)
-    if threshold == 0:
+        threshold, custom_filter, validation = filter_utils.notification_overrides(
+            model, threshold, custom_filter, timeout
+        )
+    if threshold == 0 and validation is None:
         return pd.DataFrame()
 
     # Filtering by coordinates
@@ -167,30 +255,26 @@ def anomaly_notification_(
         df_proc = df_proc.filter("dec <= 20 AND (ra >= 160 AND ra <= 240)")
         # We need to know the total number of objects per night which satisfy the condition on coordinates
         cut_count = df_proc.count()
-    if custom_filter:
-        df_proc = df_proc.filter(custom_filter)
-    df_proc = df_proc.filter(f"not isnull(anomaly_score{model})")
-    if df_proc.rdd.isEmpty():
+    pdf_anomalies = None
+    if validation is not None:
+        token, expression = validation
+        filtered, result = validate_spark_filter(df_proc, expression)
+        if filtered is not None and threshold:
+            try:
+                pdf_anomalies, med = select_candidates(
+                    filtered, model, threshold, trick_par
+                )
+            except (PySparkException, Py4JError):
+                result = "execution"
+        filter_utils.report_filter_validation(token, expression, result, timeout)
+
+    if not threshold:
         return pd.DataFrame()
-    # Compute the median for the night
-    buf_df = df_proc.select(f"anomaly_score{model}")
-    med = buf_df.approxQuantile(f"anomaly_score{model}", [0.5], 0.05)
-    med = round(med[0], 2)
-
-    # Extract anomalous objects
-
-    pdf_anomalies_ext = (
-        df_proc.sort([f"anomaly_score{model}"], ascending=True)
-        .limit(trick_par * threshold)
-        .toPandas()
-    )
-    pdf_anomalies_ext = pdf_anomalies_ext.drop_duplicates(["objectId"])
-    upper_bound = np.max(
-        pdf_anomalies_ext[f"anomaly_score{model}"].to_numpy()[:threshold]
-    )
-    pdf_anomalies = pdf_anomalies_ext[
-        pdf_anomalies_ext[f"anomaly_score{model}"] <= upper_bound
-    ].head(threshold)
+    if pdf_anomalies is None:
+        default_frame = df_proc.filter(custom_filter) if custom_filter else df_proc
+        pdf_anomalies, med = select_candidates(default_frame, model, threshold, trick_par)
+    if pdf_anomalies.empty:
+        return pdf_anomalies
 
     history_objects = filter_utils.get_an_history(history_period)
 
