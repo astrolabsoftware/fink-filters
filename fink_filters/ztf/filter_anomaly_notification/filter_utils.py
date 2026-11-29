@@ -113,7 +113,11 @@ def notification_overrides(model, threshold, custom_filter, timeout):
     filters = preferences.get("filter")
     if isinstance(filters, dict) and "expression" in filters:
         expression = filters["expression"]
-        if isinstance(expression, str) and 0 < len(expression.strip()) <= 2048:
+        if (
+            response.headers.get("X-Fink-Filter-Validated") == "1"
+            and isinstance(expression, str)
+            and 0 < len(expression.strip()) <= 2048
+        ):
             return threshold, custom_filter, (token, expression.strip())
     elif filters is not None:
         try:
@@ -127,19 +131,19 @@ def notification_overrides(model, threshold, custom_filter, timeout):
 
 
 
-def report_filter_validation(token, expression, result, timeout):
+def report_filter_execution_failure(token, expression, timeout):
     try:
         response = requests.put(
             f"{ANOMALY_BASE_URL}/user/notification-settings/validation",
             headers={"Authorization": f"Bearer {token}"},
-            json={"expression_hash": sha256(expression.encode()).hexdigest(), "result": result},
+            json={"expression_hash": sha256(expression.encode()).hexdigest(), "result": "execution"},
             timeout=min(timeout, 5),
             allow_redirects=False,
         )
         if response.status_code != 204:
-            logger.warning("Anomaly Base did not accept the Spark filter validation result.")
+            logger.warning("Anomaly Base did not accept the Spark filter execution status.")
     except requests.RequestException:
-        logger.warning("Could not report Spark filter validation to Anomaly Base.")
+        logger.warning("Could not report the Spark filter execution failure to Anomaly Base.")
 
 
 def status_check(res, source="not defined", timeout=60):
