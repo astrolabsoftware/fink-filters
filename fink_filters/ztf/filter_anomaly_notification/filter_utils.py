@@ -596,11 +596,18 @@ def load_to_anomaly_base(data, model, timeout=60):
             except ValueError:
                 uploaded = None
             card_id = uploaded.get("id") if isinstance(uploaded, dict) else None
-            key = uploaded.get("telegram_feedback_key") if isinstance(uploaded, dict) else None
-            has_feedback = (
-                isinstance(card_id, str) and re.fullmatch(r"[0-9a-f]{24}|[1-9][0-9]{0,18}", card_id)
-                and isinstance(key, str) and re.fullmatch(r"[0-9a-f]{24}", key)
-            )
+            if not isinstance(card_id, str) or not re.fullmatch(r"[0-9a-f]{24}|[1-9][0-9]{0,18}", card_id):
+                # Older Anomaly Base versions can report upload errors with HTTP 200.
+                logger.warning("Anomaly Base did not return a card ID for %s (%s).", ztf_id, username)
+                continue
+
+            key = uploaded.get("telegram_feedback_key")
+            keyboard = [[{"text": "Open Notifications", "url": f"{ANOMALY_BASE_URL}/#notifications"}]]
+            if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{24}", key):
+                keyboard.insert(0, [
+                    {"text": "Anomaly", "callback_data": f"v2:A:{card_id}:{key}"},
+                    {"text": "Not anomaly", "callback_data": f"v2:NA:{card_id}:{key}"},
+                ])
             res = send_post_request_with_retry(
                 session=session,
                 url=f"https://api.telegram.org/bot{os.environ['ANOMALY_TG_TOKEN']}/sendMediaGroup",
@@ -623,17 +630,14 @@ def load_to_anomaly_base(data, model, timeout=60):
                 timeout=timeout,
                 source=f"individual_sending_to_{tg_id}",
             )
-            if status_check(res, f"individual sending to {tg_id}") and has_feedback:
+            if status_check(res, f"individual sending to {tg_id}"):
                 res = send_post_request_with_retry(
                     session=session,
                     url=f"https://api.telegram.org/bot{os.environ['ANOMALY_TG_TOKEN']}/sendMessage",
                     json={
                         "chat_id": tg_id,
                         "text": f"Account: {username}\nFeedback for {ztf_id}:",
-                        "reply_markup": {"inline_keyboard": [[
-                            {"text": "Anomaly", "callback_data": f"v2:A:{card_id}:{key}"},
-                            {"text": "Not anomaly", "callback_data": f"v2:NA:{card_id}:{key}"},
-                        ]]},
+                        "reply_markup": {"inline_keyboard": keyboard},
                     },
                     timeout=timeout,
                     source=f"button_individual_sending_to_{tg_id}",
