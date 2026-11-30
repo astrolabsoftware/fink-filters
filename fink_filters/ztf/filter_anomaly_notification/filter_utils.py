@@ -501,18 +501,15 @@ def msg_handler_tg(tg_data, channel_id, init_msg, timeout=60):
             url=method,
             params={
                 "chat_id": channel_id,
-                "media": f'''[
-                    {{
-                        "type" : "photo",
+                "media": json.dumps([
+                    {
+                        "type": "photo",
                         "media": "attach://second",
-                        "caption" : "{text_data}",
-                        "parse_mode": "markdown"
-                    }},
-                    {{
-                        "type" : "photo",
-                        "media": "attach://first"
-                    }}
-                ]''',
+                        "caption": text_data,
+                        "parse_mode": "markdown",
+                    },
+                    {"type": "photo", "media": "attach://first"},
+                ]),
                 "reply_markup": inline_keyboard,
             },
             files={

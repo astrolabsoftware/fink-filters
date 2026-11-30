@@ -32,7 +32,7 @@ def select_candidates(frame, model, threshold, trick_par):
         return pd.DataFrame(), None
     med = round(frame.select(scores).approxQuantile(scores, [0.5], 0.05)[0], 2)
     ranked = (
-        frame.sort([scores], ascending=True)
+        frame.sort(scores, "objectId")
         .limit(trick_par * threshold)
         .toPandas()
         .drop_duplicates(["objectId"])
@@ -207,7 +207,8 @@ def anomaly_notification_(
 
     tg_data, slack_data, base_data = [], [], []
 
-    for _, row in pdf_anomalies.iterrows():
+    selection_size = len(pdf_anomalies)
+    for position, (_, row) in enumerate(pdf_anomalies.iterrows(), start=1):
         gal = SkyCoord(
             ra=row.ra * u.degree, dec=row.dec * u.degree, frame="icrs"
         ).galactic
@@ -222,6 +223,7 @@ def anomaly_notification_(
         t2_ += t_
         t3_ = f"**UTC**: {str(row.timestamp)[:-3]}"
         t4_ = f"**Real bogus**: {round(row.rb, 2)}"
+        nightly_rank = f"**Nightly rank**: {position} of {selection_size}"
         t5_ = f"**Anomaly score**: {round(row[f'anomaly_score{model}'], 2)}"
         t5_ += f"""
 Detected as top-{threshold} in the last {history_period} days: {history_objects[row.objectId] + 1} {"times" if (history_objects[row.objectId] + 1) > 1 else "time"}."""
@@ -242,6 +244,7 @@ Detected as top-{threshold} in the last {history_period} days: {history_objects[
 {t2_}
 {t3_}
 {t4_}
+{nightly_rank}
 {t5_}""",
                     cutout,
                     curve,
@@ -263,6 +266,7 @@ Detected as top-{threshold} in the last {history_period} days: {history_objects[
 {t2_}
 {t3_}
 {t4_}
+{nightly_rank}
 {t5_}""".replace("\n", "  \n"),
                 cutout,
                 curve,
