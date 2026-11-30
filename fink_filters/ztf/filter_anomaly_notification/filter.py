@@ -221,7 +221,7 @@ def anomaly_notification_(
         t_ = f"""
 **EQU**: {row.ra},   {row.dec}"""
         t2_ += t_
-        t3_ = f"**UTC**: {str(row.timestamp)[:-3]}"
+        t3_ = f"**UTC**: {pd.Timestamp(row.timestamp).isoformat(sep=' ', timespec='milliseconds')}"
         t4_ = f"**Real bogus**: {round(row.rb, 2)}"
         nightly_rank = f"**Nightly rank**: {position} of {selection_size}"
         t5_ = f"**Anomaly score**: {round(row[f'anomaly_score{model}'], 2)}"
