@@ -16,29 +16,11 @@ import pandas as pd
 import numpy as np
 from astropy import units as u
 from astropy.coordinates import SkyCoord
-from py4j.protocol import Py4JError
-from pyspark.errors import PySparkException
 
 
 from fink_filters.ztf.filter_anomaly_notification import filter_utils
 
 from fink_filters.tester import spark_unit_tests
-
-
-def select_candidates(frame, model, threshold, trick_par):
-    scores = f"anomaly_score{model}"
-    frame = frame.filter(f"not isnull({scores})")
-    if frame.rdd.isEmpty():
-        return pd.DataFrame(), None
-    med = round(frame.select(scores).approxQuantile(scores, [0.5], 0.05)[0], 2)
-    ranked = (
-        frame.sort(scores, "objectId")
-        .limit(trick_par * threshold)
-        .toPandas()
-        .drop_duplicates(["objectId"])
-    )
-    upper_bound = np.max(ranked[scores].to_numpy()[:threshold])
-    return ranked[ranked[scores] <= upper_bound].head(threshold), med
 
 
 def anomaly_notification_(
@@ -174,11 +156,6 @@ def anomaly_notification_(
     # Not empty in this case
     >>> assert not pdf_anomalies.empty
     """
-    configured_filter = None
-    if model and send_to_anomaly_base:
-        threshold, custom_filter, configured_filter = filter_utils.notification_overrides(
-            model, threshold, custom_filter, timeout
-        )
     if threshold == 0:
         return pd.DataFrame()
 
@@ -187,19 +164,22 @@ def anomaly_notification_(
         df_proc = df_proc.filter("dec <= 20 AND (ra >= 160 AND ra <= 240)")
         # We need to know the total number of objects per night which satisfy the condition on coordinates
         cut_count = df_proc.count()
-    pdf_anomalies = None
-    if configured_filter is not None:
-        token, expression = configured_filter
-        try:
-            pdf_anomalies, med = select_candidates(
-                df_proc.filter(expression), model, threshold, trick_par
-            )
-        except (PySparkException, Py4JError):
-            filter_utils.report_filter_execution_failure(token, expression, timeout)
+    if custom_filter:
+        df_proc = df_proc.filter(custom_filter)
 
-    if pdf_anomalies is None:
-        default_frame = df_proc.filter(custom_filter) if custom_filter else df_proc
-        pdf_anomalies, med = select_candidates(default_frame, model, threshold, trick_par)
+    scores = f"anomaly_score{model}"
+    df_proc = df_proc.filter(f"not isnull({scores})")
+    if df_proc.rdd.isEmpty():
+        return pd.DataFrame()
+    med = round(df_proc.select(scores).approxQuantile(scores, [0.5], 0.05)[0], 2)
+    ranked = (
+        df_proc.sort(scores, "objectId")
+        .limit(trick_par * threshold)
+        .toPandas()
+        .drop_duplicates(["objectId"])
+    )
+    upper_bound = np.max(ranked[scores].to_numpy()[:threshold])
+    pdf_anomalies = ranked[ranked[scores] <= upper_bound].head(threshold)
     if pdf_anomalies.empty:
         return pdf_anomalies
 
