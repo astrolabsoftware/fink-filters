@@ -12,13 +12,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Select alerts with a early SN Ia classifier score above 0.76 OR those with socre above 0.5 and log10(delta_flux) above 0.5. See https://arxiv.org/abs/2404.08798 for classifier algorithm."""
+"""Select alerts with a early SN Ia classifier score <= 0.5 and log10(delta_flux) above 0.5. See https://arxiv.org/abs/2404.08798 for classifier algorithm."""
 
 import numpy as np
 import pandas as pd
 import fink_filters.rubin.utils as fu
 
-DESCRIPTION = "Select alerts with a early SN Ia classifier score above 0.76 OR those with score above 0.5 and log10(ratio_flux) above 0.5. See https://arxiv.org/abs/2404.08798 for classifier algorithm."
+DESCRIPTION = "Select alerts with a early SN Ia classifier score <= 0.5 OR those with score above 0.5 and log10(ratio_flux) above 0.5. See https://arxiv.org/abs/2404.08798 for classifier algorithm."
 
 
 def early_snia_candidate(
@@ -37,7 +37,7 @@ def early_snia_candidate(
     Returns
     -------
     out: pd.Series of booleans
-        True if score > 0.76 OR score > 0.5 & log10(flux_ratio) > 0.5.
+        True if score <= 0.5 & log10(flux_ratio) > 0.5.
 
     Examples
     --------
@@ -51,12 +51,9 @@ def early_snia_candidate(
     f_max = fu.extract_max_flux(diaObject).apply(lambda x: x if x > 0 else 1e-10)
 
     flux_ratio = np.log10(f_max / f_min)
-
     f_flux_ratio = flux_ratio > 0.5
-    f_good_early_snia = earlySNIa_score > 0.76
-    f_medium_early_snia = np.logical_and(earlySNIa_score > 0.5, f_flux_ratio)
 
-    return np.logical_or(f_good_early_snia, f_medium_early_snia)
+    return np.logical_and(earlySNIa_score <= 0.5, f_flux_ratio)
 
 
 if __name__ == "__main__":
