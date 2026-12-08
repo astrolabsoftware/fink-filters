@@ -85,7 +85,7 @@ def fast_transient_gvom(
     >>> from fink_filters.rubin.utils import apply_block
 
     >>> df2 = apply_block(df, "fink_filters.rubin.livestream.filter_fast_transient_gvom.filter.fast_transient_gvom")
-    
+
     >>> df2.count()
     0
     """
