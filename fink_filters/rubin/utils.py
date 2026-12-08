@@ -395,6 +395,41 @@ def compute_mc_sampling_flux_rate(
     upper_rate: np.ndarray, shape (len(prvDiaSources),)
         95th percentile of flux rate distribution. NaN where no same-band
         previous detection exists.
+
+    Examples
+    --------
+    Previous detections with null flux (nullable in the APDB schema) are
+    skipped, and the last valid same-band detection is used instead.
+
+    >>> diaSource = pd.DataFrame({
+    ...     "midpointMjdTai": [10.0, 10.0, 10.0],
+    ...     "psfFlux": [2000.0, 2000.0, 2000.0],
+    ...     "psfFluxErr": [10.0, 10.0, 10.0],
+    ...     "band": ["g", "g", "r"],
+    ... })
+    >>> prvDiaSources = pd.Series([
+    ...     [
+    ...         {"midpointMjdTai": 8.0, "psfFlux": 1000.0, "psfFluxErr": 10.0, "band": "g"},
+    ...         {"midpointMjdTai": 9.0, "psfFlux": None, "psfFluxErr": 10.0, "band": "g"},
+    ...     ],
+    ...     [{"midpointMjdTai": 9.0, "psfFlux": 1500.0, "psfFluxErr": None, "band": "g"}],
+    ...     None,
+    ... ])
+    >>> mean, std, low, up = compute_mc_sampling_flux_rate(
+    ...     diaSource, prvDiaSources, 1000, seed=0
+    ... )
+    >>> bool(abs(mean[0] - 500.0) < 5.0)
+    True
+    >>> bool(np.isnan(mean[1])), bool(np.isnan(mean[2]))
+    (True, True)
+
+    Empty batches are handled
+
+    >>> out = compute_mc_sampling_flux_rate(
+    ...     diaSource.iloc[:0], prvDiaSources.iloc[:0], 1000
+    ... )
+    >>> [len(o) for o in out]
+    [0, 0, 0, 0]
     """
     rng = np.random.default_rng(seed)
 
@@ -403,20 +438,27 @@ def compute_mc_sampling_flux_rate(
     current_flux_err = diaSource.psfFluxErr.to_numpy()
     current_band = diaSource.band
 
+    fields = ["midpointMjdTai", "psfFlux", "psfFluxErr"]
+
     def get_last_same_band(sub_dict, band):
         if sub_dict is None:
             return [np.nan, np.nan, np.nan]
         for src in reversed(sub_dict):
-            if src["band"] == band:
-                return [src["midpointMjdTai"], src["psfFlux"], src["psfFluxErr"]]
+            # psfFlux and psfFluxErr are nullable in the APDB schema:
+            # skip detections with missing values (None or NaN)
+            if src["band"] == band and all(pd.notna(src[k]) for k in fields):
+                return [src[k] for k in fields]
         return [np.nan, np.nan, np.nan]
 
+    # dtype=float ensures a numeric array even if the batch is empty,
+    # and reshape keeps the (n, 3) shape for empty batches
     prv_array = np.array(
         [
             get_last_same_band(sub_dict, cb)
             for sub_dict, cb in zip(prvDiaSources, current_band)
-        ]
-    )
+        ],
+        dtype=float,
+    ).reshape(-1, 3)
 
     mask = ~np.isnan(prv_array).any(axis=1)
     len_mask = mask.sum()
