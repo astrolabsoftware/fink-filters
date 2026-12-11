@@ -22,7 +22,7 @@ DESCRIPTION = (
 HBASE_SUPPORT = True
 
 
-def snia_in_tns(tns_type: pd.Series) -> pd.Series:
+def snia_in_tns(xm_tns_type: pd.Series) -> pd.Series:
     """Return alerts associated with objects that have been spectroscopically confirmed as SN Ia in TNS.
 
     Parameters
@@ -43,13 +43,13 @@ def snia_in_tns(tns_type: pd.Series) -> pd.Series:
 
     >>> from fink_filters.rubin.utils import apply_block
     >>> import pyspark.sql.functions as F
-    >>> df = df.withColumn("tns_type", F.lit(None).astype("string"))
+    >>> df = df.withColumn("xm_tns_type", F.lit(None).astype("string"))
     >>> df2 = apply_block(df, "fink_filters.rubin.livestream.filter_snia_in_tns.filter.snia_in_tns")
     >>> df2.count()
     0
     """
     snia_list = ["SN Ia", "SN Ia-91T-like", "SN Ia-CSM", "SN Ia-pec"]
-    snia_in_tns = tns_type.apply(lambda x: x in snia_list)
+    snia_in_tns = xm_tns_type.apply(lambda x: x in snia_list)
 
     return snia_in_tns
 
