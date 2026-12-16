@@ -192,7 +192,7 @@ def prefilter_alerts(df):
     df = df.filter(df["roid"] != 3)
 
     # filter for wanted Simbad classes
-    wanted = [
+    wanted = [  # noqa: F841
         "",
         "X",
         "IR",
