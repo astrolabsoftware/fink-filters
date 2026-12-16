@@ -286,7 +286,8 @@ def prefilter_alerts(df):
         "Seyfert1",
     ]
 
-    df = df.filter(df["cdsxmatch"].isin(wanted))
+    # FIXME: CDS XMatch is not working now, so the classes are not available
+    # df = df.filter(df["cdsxmatch"].isin(wanted))
 
     # Minimal number of points in the alert
     df = df.filter(df["nalerthist"] >= 5)
