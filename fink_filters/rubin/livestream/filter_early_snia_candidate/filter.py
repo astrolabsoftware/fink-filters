@@ -19,6 +19,7 @@ import pandas as pd
 import fink_filters.rubin.utils as fu
 
 DESCRIPTION = "Select alerts with a early SN Ia classifier score > 0.5 OR those with score above 0.5 and log10(ratio_flux) above 0.5. See https://arxiv.org/abs/2404.08798 for classifier algorithm."
+HBASE_SUPPORT = True
 
 
 def early_snia_candidate(
