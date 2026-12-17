@@ -12,6 +12,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import pyspark.sql.functions as F
+from pyspark.sql.window import Window
 import pandas as pd
 import numpy as np
 from astropy import units as u
@@ -156,6 +158,17 @@ def anomaly_notification_(
     # Not empty in this case
     >>> assert not pdf_anomalies.empty
     """
+    # Counting global ranks
+    w_obj = Window.partitionBy("objectId").orderBy(
+        F.col(f"anomaly_score{model}").asc_nulls_last()
+    )
+    df_proc = (
+        df_proc.withColumn("_rn", F.row_number().over(w_obj))
+        .filter(F.col("_rn") == 1)
+        .drop("_rn")
+    )
+    w_global = Window.orderBy(F.col(f"anomaly_score{model}").asc_nulls_last())
+    df_proc = df_proc.withColumn("rank", F.rank().over(w_global))
     # Filtering by coordinates
     if cut_coords:
         df_proc = df_proc.filter("dec <= 20 AND (ra >= 160 AND ra <= 240)")
@@ -205,7 +218,7 @@ def anomaly_notification_(
         t2_ += t_
         t3_ = f"**UTC**: {str(row.timestamp)[:-3]}"
         t4_ = f"**Real bogus**: {round(row.rb, 2)}"
-        t5_ = f"**Anomaly score**: {round(row[f'anomaly_score{model}'], 2)}"
+        t5_ = f"**Top Rank**: #{row['rank']}\n**Anomaly score**: {round(row[f'anomaly_score{model}'], 2)}"
         t5_ += f"""
 Detected as top-{threshold} in the last {history_period} days: {history_objects[row.objectId] + 1} {"times" if (history_objects[row.objectId] + 1) > 1 else "time"}."""
         cutout, curve, cutout_perml, curve_perml = (
