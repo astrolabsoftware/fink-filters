@@ -1,5 +1,5 @@
 # Copyright 2023 AstroLab Software
-# Author: Тимофей Пшеничный
+# Author: Тимофей Пшеничный, Таисия Гальмак
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
