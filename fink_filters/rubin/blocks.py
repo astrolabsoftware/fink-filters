@@ -25,7 +25,7 @@ from fink_filters.rubin.utils import (
     compute_diff_flux_from_mean,
     extract_flux_information_static,
     compute_mc_sampling_flux_rate,
-    flux_to_mag,
+    flux_to_apparent_mag,
     mag_rate_to_flux_rate,
 )
 
@@ -710,14 +710,16 @@ def b_mag_rate_mc_sampling(
     # Maximum allowed magnitude rate of change (mag/day), negative = brightening
     max_mag_rate = -0.3
 
-    # Convert magnitude rate threshold to flux rate threshold
-    max_flux_rate = mag_rate_to_flux_rate(
-        np.ones(len(diaSource)) * max_mag_rate, flux_to_mag(diaSource.psfFlux)
+    # Estimate flux rate, uncertainty, and baseline dt via Monte Carlo sampling
+    flux_mean, flux_std, _, _, dt = compute_mc_sampling_flux_rate(
+        diaSource, prvDiaSources, 1_000, return_dt=True
     )
 
-    # Estimate flux rate and its uncertainty via Monte Carlo sampling
-    flux_mean, flux_std, _, _ = compute_mc_sampling_flux_rate(
-        diaSource, prvDiaSources, 1_000
+    # Convert magnitude rate threshold to exact secant flux rate over dt
+    max_flux_rate = mag_rate_to_flux_rate(
+        np.full(len(diaSource), max_mag_rate, dtype=float),
+        flux_to_apparent_mag(diaSource.psfFlux),
+        dt=dt,
     )
 
     # Mean flux rate exceeds the threshold
@@ -733,7 +735,7 @@ def b_mag_rate_mc_sampling(
     # Flag sources that are fast-evolving, significant, and have a previous detection
     f_fast_evolving_transient = f_mean_fast & f_significant & ~f_no_previous
 
-    return f_fast_evolving_transient
+    return pd.Series(f_fast_evolving_transient, index=diaSource.index, dtype=bool)
 
 
 if __name__ == "__main__":
