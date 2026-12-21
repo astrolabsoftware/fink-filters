@@ -34,6 +34,7 @@ def fast_transient_gvom(
     mangrove_lum_dist: pd.Series,
     is_sso: pd.Series,
     gaiadr3_DR3Name: pd.Series,
+    gaiadr3_Plx: pd.Series,
     gaiadr3_e_Plx: pd.Series,
     vsx_Type: pd.Series,
     legacydr8_zphot: pd.Series,
@@ -62,6 +63,8 @@ def fast_transient_gvom(
         Series containing booleans from solar system object classification
     gaiadr3_DR3Name: pd.Series
         Series containing Gaia DR3 names from `xm.gaiadr3_DR3Name`
+    gaiadr3_Plx: pd.Series
+        Series containing parallax values from `xm.gaiadr3_Plx`
     gaiadr3_e_Plx: pd.Series
         Series containing parallax errors from `xm.gaiadr3_e_Plx`
     vsx_Type: pd.Series
@@ -96,7 +99,7 @@ def fast_transient_gvom(
         mangrove_lum_dist,
         is_sso,
         gaiadr3_DR3Name,
-        gaiadr3_e_Plx,
+        gaiadr3_Plx,
         gaiadr3_e_Plx,
         vsx_Type,
         legacydr8_zphot,
