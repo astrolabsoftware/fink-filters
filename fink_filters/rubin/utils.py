@@ -62,28 +62,81 @@ def mag_to_flux(mag: float) -> float:
     return 10 ** ((ZP_NJY - mag) / 2.5)
 
 
-def mag_rate_to_flux_rate(mag_rate: float, mag: float) -> float:
+def mag_rate_to_flux_rate(mag_rate: float, mag: float, dt: float = None) -> float:
     """Convert a magnitude rate of change to a flux rate of change.
 
     Notes
     -----
-    Derived from the analytical derivative of the magnitude-flux relation:
-    dF/dt = -(ln(10) / 2.5) * F * (dm/dt)
+    When ``dt`` is None, returns the analytical instantaneous derivative of
+    the magnitude-flux relation:
+    ``dF/dt = -(ln(10) / 2.5) * F * (dm/dt)``.
+
+    When ``dt`` is provided, returns the exact secant flux rate over the
+    interval ``dt`` corresponding to a constant magnitude rate ``mag_rate``
+    ending at ``mag``:
+    ``(F_cur - F_prev) / dt = -F_cur * expm1(mag_rate * dt * ln(10) / 2.5) / dt``.
+    This reduces to the instantaneous derivative as ``dt -> 0`` while avoiding
+    the finite-``dt`` saturation of the bright-endpoint tangent approximation.
 
     Parameters
     ----------
-    mag_rate: float
-        Rate of change in magnitude (mag/day).
-    mag: float
-        Reference magnitude at which the conversion is evaluated.
+    mag_rate: float or np.ndarray
+        Rate of change in magnitude (mag/day). Negative values indicate
+        brightening.
+    mag: float or np.ndarray
+        Reference (current) AB magnitude at which the conversion is evaluated.
+    dt: float or np.ndarray, optional
+        Time baseline in days between previous and current detections.
+        If None (default), returns the instantaneous tangent derivative.
 
     Returns
     -------
-    out: float
-        Rate of change in flux (nJy/day).
+    out: float or np.ndarray
+        Rate of change in flux (nJy/day). NaN where ``mag`` is non-finite or
+        ``dt <= 0`` (when ``dt`` is provided).
+
+    Examples
+    --------
+    Instantaneous tangent limit matches the small-``dt`` secant rate
+
+    >>> r_inst = mag_rate_to_flux_rate(-0.3, 20.0)
+    >>> r_sec = mag_rate_to_flux_rate(-0.3, 20.0, dt=1e-7)
+    >>> bool(abs(r_inst - r_sec) / abs(r_inst) < 1e-6)
+    True
+
+    Over multi-day gaps, the secant threshold stays below ``F_cur / dt``
+
+    >>> f_cur = mag_to_flux(20.0)
+    >>> r_4d = mag_rate_to_flux_rate(-0.3, 20.0, dt=4.0)
+    >>> bool(0.0 < r_4d < f_cur / 4.0)
+    True
     """
     flux = mag_to_flux(mag)
-    return -(np.log(10) / 2.5) * flux * mag_rate
+    if dt is None:
+        return -(np.log(10) / 2.5) * flux * mag_rate
+
+    flux_arr = np.asarray(flux, dtype=float)
+    dt_arr = np.asarray(dt, dtype=float)
+    rate_arr = np.asarray(mag_rate, dtype=float)
+    b_flux, b_dt, b_rate = np.broadcast_arrays(flux_arr, dt_arr, rate_arr)
+
+    out = np.full(b_flux.shape, np.nan, dtype=float)
+    valid = (
+        np.isfinite(b_flux)
+        & (b_flux > 0)
+        & np.isfinite(b_dt)
+        & (b_dt > 0)
+        & np.isfinite(b_rate)
+    )
+    if np.any(valid):
+        scale = np.log(10.0) / 2.5
+        out[valid] = (
+            -b_flux[valid] * np.expm1(b_rate[valid] * b_dt[valid] * scale) / b_dt[valid]
+        )
+
+    if out.ndim == 0:
+        return float(out)
+    return out
 
 
 def safe_diaobject_extract(container: dict, key: str):
@@ -348,7 +401,11 @@ def compute_peak_absolute_magnitude(
 
 
 def compute_mc_sampling_flux_rate(
-    diaSource: pd.DataFrame, prvDiaSources: pd.Series, N: int, seed: int = None
+    diaSource: pd.DataFrame,
+    prvDiaSources: pd.Series,
+    N: int,
+    seed: int = None,
+    return_dt: bool = False,
 ):
     """
     Compute Monte Carlo sampling of flux rate of change per band
@@ -380,6 +437,10 @@ def compute_mc_sampling_flux_rate(
         Number of Monte Carlo samples.
     seed: int, optional
         Random seed for reproducibility (default: None).
+    return_dt: bool, optional
+        If True, also return the per-alert baseline ``dt`` (days) between the
+        current and matched previous same-band detection as a 5th array
+        (default: False).
 
     Returns
     -------
@@ -460,7 +521,7 @@ def compute_mc_sampling_flux_rate(
         dtype=float,
     ).reshape(-1, 3)
 
-    mask = ~np.isnan(prv_array).any(axis=1)
+    mask = ~np.isnan(prv_array).any(axis=1) & (current_time > prv_array[:, 0])
     len_mask = mask.sum()
 
     dt = current_time[mask] - prv_array[mask, 0]  # (len_mask,)
@@ -485,5 +546,10 @@ def compute_mc_sampling_flux_rate(
     mag_std[mask] = np.std(sample_rate, axis=0, ddof=1)
     lower_rate[mask] = np.percentile(sample_rate, 5.0, axis=0)
     upper_rate[mask] = np.percentile(sample_rate, 95.0, axis=0)
+
+    if return_dt:
+        dt_out = np.full(len(prvDiaSources), np.nan)
+        dt_out[mask] = dt
+        return mag_rate, mag_std, lower_rate, upper_rate, dt_out
 
     return mag_rate, mag_std, lower_rate, upper_rate
