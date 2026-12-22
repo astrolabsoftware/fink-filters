@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 from astropy import units as u
 from astropy.coordinates import SkyCoord
-from fink_science.ztf.xmatch.utils import cross_match_astropy
+from fink_science.common.xmatch.utils import cross_match_astropy
 from fink_utils.tg_bot.utils import get_curve, msg_handler_tg
 from pyspark.sql.functions import PandasUDFType, pandas_udf
 from pyspark.sql.types import BooleanType
